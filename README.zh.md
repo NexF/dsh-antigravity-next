@@ -30,6 +30,10 @@
   - 完善 Gemini 4 多轮工具调用的 `functionCall.id` 与 `thoughtSignature` 回放，防止多轮 tool loop 断链或产生空文本块。
 - **远程网页版登录（Remote Sign-In）**：
   - 针对 DSH 部署在服务器、浏览器在另一台电脑的场景，新增「远程登录」面板：完成 Google 授权后，直接把浏览器地址栏跳转到 `localhost:51121` 的完整回调 URL 粘贴回来即可完成 PKCE 登录。
+- **OpenAI 兼容接口（多账户 · 用量与计费）**：
+  - 直接在 DSH Web 端口暴露 `/antigravity/v1/models` 与 `/antigravity/v1/chat/completions`（支持流式/非流式、工具调用与多轮 `thoughtSignature` 自动回放、思考流 `reasoning_content`、Base64 图片）。
+  - 严格限制仅可查看和调用设置页里勾选的模型。
+  - 支持创建多个独立 API Key 账户（`sk-agy-...`），每个 Key 独立鉴权、启停、设置 USD 预算上限、按模型记录请求数 / Token 明细 / 估算费用，支持自定义模型单价表。
 - **设置页面与交互优化**：
   - 适配 DSH 深色主题（`[data-ds-dark-theme]`），支持 `ULTRA` 订阅徽章、模型上下文窗口显示，并接入官方 `settings.section.icon` 图标槽位。
 
@@ -131,6 +135,33 @@ $DSH_HOME/storages/antigravity-oauth.json
 
 ```text
 $DSH_HOME/storages/antigravity-proxy.json
+```
+
+---
+
+## OpenAI 兼容接口（外部 API 接入与计费）
+
+在 **设置 > Antigravity > OpenAI 兼容接口（多账户 · 用量与计费）** 中开启总开关并生成 API Key 后，即可直接通过 DSH 的 Web 端口（默认 `13080`）对外提供标准 OpenAI 接口：
+
+- **Base URL**：`http://<你的DSH地址>:13080/antigravity/v1`
+- **支持端点**：
+  - `GET /antigravity/v1/models` —— 仅返回设置页中已勾选的模型；
+  - `POST /antigravity/v1/chat/completions` —— 支持流式（`stream: true`）与非流式、`tools` 多轮工具调用、`reasoning_effort`（也兼容 `<模型名>-low/-medium/-high/-xhigh` 后缀）、`stream_options.include_usage` 及 Base64 `image_url`。
+- **多账户、用量与计费统计**：
+  - 可生成多个带名称和备注的 API Key（`sk-agy-...`），支持单独启用/禁用、轮换 Key、设置可选的 USD 预算上限（超额自动拦截）；
+  - 实时按 Key、按模型统计请求数（成功/失败）、输入/缓存/输出/思考 Token 与估算费用，数据持久化保存在 `$DSH_HOME/storages/antigravity-openai.json`，并可在设置页自定义各模型单价（USD / 1M Tokens）。
+
+调用示例：
+
+```sh
+curl http://127.0.0.1:13080/antigravity/v1/chat/completions \
+  -H "Authorization: Bearer sk-agy-..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini-4-neon",
+    "reasoning_effort": "high",
+    "messages": [{"role": "user", "content": "你好"}]
+  }'
 ```
 
 ---

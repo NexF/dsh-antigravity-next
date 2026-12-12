@@ -32,6 +32,10 @@ talks to the Cloud Code Assist streaming API directly, and provides full bilingu
   - Properly handles multi-turn `thoughtSignature` + `functionCall.id` replay for Gemini 4 tool calling.
 - **Remote Web Sign-In**:
   - Added a **Remote sign-in** card in **Settings > Antigravity** for headless/remote DSH servers where Google redirects to `localhost:51121` on the user's own browser machine — paste the redirected URL back to complete OAuth PKCE token exchange.
+- **OpenAI-Compatible API Gateway (`/antigravity/v1`)**:
+  - Exposes `GET /antigravity/v1/models` and `POST /antigravity/v1/chat/completions` (streaming & non-streaming, tools + multi-turn `thoughtSignature` replay, reasoning, base64 images) directly on the DSH Web port.
+  - Restricted strictly to models checked in **Settings > Antigravity > Model Selector**.
+  - Built-in multi-account API keys (`sk-agy-...`) with per-key enable/disable, optional USD budget caps, per-model request/token usage stats, and configurable USD / 1M token billing rates.
 - **Settings UI polish**:
   - Dark-theme support (`[data-ds-dark-theme]`), `ULTRA` plan badge, context window labels in the model selector, and native `settings.section.icon` slot registration.
 
@@ -130,6 +134,30 @@ The proxy configuration is stored at:
 
 ```text
 $DSH_HOME/storages/antigravity-proxy.json
+```
+
+## OpenAI-Compatible API & Multi-Account Billing
+
+Open **Settings > Antigravity > OpenAI-Compatible API** to enable the external API gateway on your DSH Web port (default `13080`):
+
+- **Base URL**: `http://<your-dsh-host>:13080/antigravity/v1`
+- **Endpoints**:
+  - `GET /antigravity/v1/models` — lists only the models currently checked in **Model Selector**.
+  - `POST /antigravity/v1/chat/completions` — supports `stream: true` / `false`, `tools`, `reasoning_effort` (plus `<model>-low/-medium/-high/-xhigh` aliases), `stream_options.include_usage`, and base64 `image_url`.
+- **Accounts & API Keys**: create multiple named API keys (`sk-agy-...`), toggle individual keys on/off, rotate keys, set optional USD budget caps, and view per-key / per-model request, token, and estimated cost breakdowns.
+- **Billing Rates**: configurable USD / 1M tokens rates per model (`$DSH_HOME/storages/antigravity-openai.json`) for internal accounting and budget enforcement.
+
+Example request:
+
+```sh
+curl http://127.0.0.1:13080/antigravity/v1/chat/completions \
+  -H "Authorization: Bearer sk-agy-..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini-4-neon",
+    "reasoning_effort": "high",
+    "messages": [{"role": "user", "content": "Hello!"}]
+  }'
 ```
 
 ## Models

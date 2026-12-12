@@ -1,7 +1,7 @@
 {
   "name": "dsh-antigravity",
-  "version": "0.1.0",
-  "description": "Google Antigravity / Cloud Code Assist model provider for DeepSeek Harness (Antigravity 2.x, Gemini 4, Claude 5.5, remote sign-in)",
+  "version": "0.2.0",
+  "description": "Google Antigravity / Cloud Code Assist model provider for DeepSeek Harness (Antigravity 2.x, Gemini 4, Claude 5.5, remote sign-in, OpenAI API gateway)",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -44,7 +44,7 @@
     "antigravity-login": "bin/antigravity-login.mjs"
   },
   "scripts": {
-    "check": "node --check lib/index.js && node --check lib/client.js && node --check bin/antigravity-login.mjs",
+    "check": "node --check lib/index.js && node --check lib/openai.js && node --check lib/client.js && node --check bin/antigravity-login.mjs",
     "test": "node --test test/*.test.mjs",
     "pack:dist": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && npm pack --pack-destination dist"
   },
