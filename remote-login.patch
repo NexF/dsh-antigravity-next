@@ -1,0 +1,561 @@
+diff -ruN a/lib/client.js b/lib/client.js
+--- a/lib/client.js	1985-10-26 16:15:00.000000000 +0800
++++ b/lib/client.js	2026-12-12 13:43:27.000000000 +0800
+@@ -51,6 +51,16 @@
+       proxyTestFail: "连接失败：{message}",
+       quotaLabel: "额度: {percent}%",
+       loginFailed: "登录失败",
++      remoteTitle: "远程登录",
++      remoteDesc: "浏览器不在这台服务器上时，Google 会把你跳到你自己电脑的 localhost:51121，那里没有服务，页面会打不开 —— 这是正常的。点「生成登录链接」完成授权后，把地址栏那一整条（http://localhost:51121/oauth-callback?state=…&code=…）复制到下面提交即可。",
++      remoteStart: "生成登录链接",
++      remoteStarting: "生成中...",
++      remoteOpened: "已在新标签页打开授权页。授权后浏览器会停在打不开的 localhost 页面，把地址栏链接粘到下面。",
++      remoteNeedUrl: "请先粘贴回调链接",
++      remotePlaceholder: "http://localhost:51121/oauth-callback?state=...&code=...",
++      remoteSubmit: "提交回调链接",
++      remoteSubmitting: "提交中...",
++      remoteOk: "登录成功：{email}",
+     };
+ 
+     const en = {
+@@ -94,6 +104,16 @@
+       proxyTestFail: "Connection failed: {message}",
+       quotaLabel: "Quota: {percent}%",
+       loginFailed: "Login failed",
++      remoteTitle: "Remote sign-in",
++      remoteDesc: "When the browser is not on the machine running DSH, Google redirects to localhost:51121 on your own computer, where nothing listens, so the page fails to load. That is expected. Click \"Generate sign-in link\", finish consent, then paste the full address bar URL (http://localhost:51121/oauth-callback?state=…&code=…) below.",
++      remoteStart: "Generate sign-in link",
++      remoteStarting: "Generating...",
++      remoteOpened: "The consent page opened in a new tab. After consent the browser stalls on the unreachable localhost page — paste its address here.",
++      remoteNeedUrl: "Paste the callback URL first",
++      remotePlaceholder: "http://localhost:51121/oauth-callback?state=...&code=...",
++      remoteSubmit: "Submit callback URL",
++      remoteSubmitting: "Submitting...",
++      remoteOk: "Signed in: {email}",
+     };
+ 
+     function createTranslator(ctx) {
+@@ -216,6 +236,9 @@
+ .dsha-field{display:flex;flex-direction:column;gap:5px;color:#4b5563;font-size:12px;font-weight:650}
+ .dsha-input{box-sizing:border-box;width:130px;border:1px solid #d7dce3;border-radius:9px;background:#fff;color:#111827;padding:7px 10px;font:inherit;outline:none}
+ .dsha-input:focus{border-color:#4f5bf6;box-shadow:0 0 0 2px rgba(79,91,246,.12)}
++.dsha-remote-input{box-sizing:border-box;width:100%;border:1px solid #d7dce3;border-radius:9px;background:#fff;color:#111827;padding:7px 10px;font:inherit;font-size:12px;outline:none}
++.dsha-remote-input:focus{border-color:#4f5bf6;box-shadow:0 0 0 2px rgba(79,91,246,.12)}
++.dsha-remote-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}
+ .dsha-message{margin-top:10px;font-size:12px;line-height:18px}
+ .dsha-message-ok{color:#047857}
+ .dsha-message-error{color:#b91c1c}
+@@ -448,6 +471,11 @@
+       const [proxyMessage, setProxyMessage] = useState(undefined);
+       const [error, setError] = useState("");
+       const pollRef = useRef(undefined);
++      // [local-patch] 远程登录（浏览器不在服务器本机）
++      const [remoteOpen, setRemoteOpen] = useState(false);
++      const [remoteUrl, setRemoteUrl] = useState("");
++      const [remoteBusy, setRemoteBusy] = useState(false);
++      const [remoteMessage, setRemoteMessage] = useState(undefined);
+ 
+       const refreshStatus = useCallback(async () => {
+         const value = await api("/status");
+@@ -571,6 +599,68 @@
+         }
+       }, [refreshQuota, refreshStatus, tr]);
+ 
++      // [local-patch] 远程登录：不依赖服务器本机的回环回调，靠粘贴地址栏链接收尾。
++      const startRemoteLogin = useCallback(async () => {
++        setRemoteBusy(true);
++        setRemoteMessage(undefined);
++        setError("");
++        try {
++          const value = await api("/login", {
++            method: "POST",
++            body: JSON.stringify({ manual: true }),
++          });
++          setRemoteOpen(true);
++          if (value.authUrl) window.open(value.authUrl, "_blank", "noopener,noreferrer");
++          setRemoteMessage({ ok: true, text: tr("remoteOpened") });
++          if (pollRef.current !== undefined) window.clearInterval(pollRef.current);
++          pollRef.current = window.setInterval(async () => {
++            try {
++              const next = await refreshStatus();
++              if (next.login && next.login.status === "complete") {
++                window.clearInterval(pollRef.current);
++                pollRef.current = undefined;
++                await refreshQuota();
++              }
++            } catch {
++              // 轮询失败不打扰用户，下一次再来
++            }
++          }, 3000);
++        } catch (err) {
++          setRemoteMessage({ ok: false, text: err instanceof Error ? err.message : String(err) });
++        } finally {
++          setRemoteBusy(false);
++        }
++      }, [refreshQuota, refreshStatus, tr]);
++
++      const submitRemoteCallback = useCallback(async () => {
++        const raw = remoteUrl.trim();
++        if (!raw) {
++          setRemoteMessage({ ok: false, text: tr("remoteNeedUrl") });
++          return;
++        }
++        setRemoteBusy(true);
++        setRemoteMessage(undefined);
++        setError("");
++        try {
++          const done = await api("/complete", {
++            method: "POST",
++            body: JSON.stringify({ callbackUrl: raw }),
++          });
++          if (pollRef.current !== undefined) {
++            window.clearInterval(pollRef.current);
++            pollRef.current = undefined;
++          }
++          await refreshStatus();
++          await refreshQuota();
++          setRemoteUrl("");
++          setRemoteMessage({ ok: true, text: tr("remoteOk", { email: (done && done.email) || "" }) });
++        } catch (err) {
++          setRemoteMessage({ ok: false, text: err instanceof Error ? err.message : String(err) });
++        } finally {
++          setRemoteBusy(false);
++        }
++      }, [refreshQuota, refreshStatus, remoteUrl, tr]);
++
+       const logout = useCallback(async () => {
+         setBusy(true);
+         setError("");
+@@ -700,6 +790,43 @@
+             tr("updatedAt", { time: new Date(quota.fetchedAt).toLocaleString() }),
+           ),
+         ),
++        !status.authenticated && React.createElement("section", { className: "dsha-card dsha-model-card" },
++          React.createElement("div", { className: "dsha-model-head" },
++            React.createElement("div", null,
++              React.createElement("div", { className: "dsha-model-title" }, tr("remoteTitle")),
++              React.createElement("div", { className: "dsha-model-desc" }, tr("remoteDesc")),
++            ),
++            React.createElement("div", { className: "dsha-mini-actions" },
++              React.createElement("button", {
++                className: "dsha-btn",
++                disabled: remoteBusy,
++                onClick: startRemoteLogin,
++              }, remoteBusy ? tr("remoteStarting") : tr("remoteStart")),
++            ),
++          ),
++          (remoteOpen || remoteMessage) && React.createElement("div", { style: { marginTop: 12 } },
++            React.createElement("input", {
++              className: "dsha-remote-input",
++              type: "text",
++              spellCheck: false,
++              autoComplete: "off",
++              placeholder: tr("remotePlaceholder"),
++              value: remoteUrl,
++              disabled: remoteBusy,
++              onChange: (event) => setRemoteUrl(event.target.value),
++            }),
++            React.createElement("div", { className: "dsha-remote-actions" },
++              React.createElement("button", {
++                className: "dsha-btn dsha-btn-primary",
++                disabled: remoteBusy || !remoteUrl.trim(),
++                onClick: submitRemoteCallback,
++              }, remoteBusy ? tr("remoteSubmitting") : tr("remoteSubmit")),
++            ),
++          ),
++          remoteMessage && React.createElement("div", {
++            className: `dsha-message ${remoteMessage.ok ? "dsha-message-ok" : "dsha-message-error"}`,
++          }, remoteMessage.text),
++        ),
+         React.createElement("section", { className: "dsha-card dsha-model-card" },
+           React.createElement("div", { className: "dsha-proxy-row" },
+             React.createElement("div", { className: "dsha-proxy-main" },
+diff -ruN a/lib/index.js b/lib/index.js
+--- a/lib/index.js	1985-10-26 16:15:00.000000000 +0800
++++ b/lib/index.js	2026-12-12 13:43:09.000000000 +0800
+@@ -38,6 +38,8 @@
+ const PROJECT_CACHE_TTL_MS = 30 * 60 * 1000;
+ const MODEL_CACHE_TTL_MS = 30 * 60 * 1000;
+ const OAUTH_CALLBACK_TIMEOUT_MS = 5 * 60 * 1000;
++// [local-patch] 手动（远程）登录：不监听回环，靠用户把回调链接粘回来，给足 15 分钟。
++const OAUTH_MANUAL_TTL_MS = 15 * 60 * 1000;
+ 
+ const DEFAULT_ENDPOINT = "https://cloudcode-pa.googleapis.com";
+ const ENDPOINT_FALLBACKS = [
+@@ -2545,18 +2547,60 @@
+   };
+ }
+ 
+-export async function beginWebLogin(store) {
++// [local-patch] 让两条路径共用同一份 flow 描述：本机自动回调，或远程粘贴回调链接。
++function describeLoginFlow(flow) {
++  return {
++    status: flow.status,
++    authUrl: flow.authUrl,
++    startedAt: flow.startedAt,
++    manual: flow.manual === true,
++    expiresAt: flow.expiresAt,
++    callbackUrl: flow.callbackUrl,
++  };
++}
++
++// [local-patch] 从用户粘贴的内容里取出 code/state。接受整条回调 URL，也接受裸 code。
++function parseCallbackInput(raw) {
++  const text = asString(raw)?.trim();
++  if (!text) throw new Error("缺少回调链接或 code");
++  let code;
++  let state;
++  if (/^https?:\/\//i.test(text)) {
++    let parsed;
++    try {
++      parsed = new URL(text);
++    } catch {
++      throw new Error("回调链接无法解析，请把浏览器地址栏那一整条复制过来");
++    }
++    const providerError = parsed.searchParams.get("error");
++    if (providerError) throw new Error(`OAuth 返回错误: ${providerError.slice(0, 200)}`);
++    code = parsed.searchParams.get("code") || undefined;
++    state = parsed.searchParams.get("state") || undefined;
++  } else {
++    const [first, second] = text.split(/\s+/);
++    code = first;
++    state = second;
++  }
++  if (!code) throw new Error("回调链接里没有 code 参数");
++  return { code, state };
++}
++
++export async function beginWebLogin(store, options = {}) {
++  const manual = options.manual === true;
++  if (webLoginFlow?.status === "pending" && (webLoginFlow.manual === true) === manual) {
++    return describeLoginFlow(webLoginFlow);
++  }
++  // 上一条 pending 流程换成另一种模式时直接作废，避免两手都挂着。
+   if (webLoginFlow?.status === "pending") {
+-    return {
+-      status: webLoginFlow.status,
+-      authUrl: webLoginFlow.authUrl,
+-      startedAt: webLoginFlow.startedAt,
+-    };
++    try {
++      webLoginFlow.closeServer?.();
++    } catch {
++      // best effort
++    }
+   }
+ 
+   const { verifier, challenge } = generatePKCE();
+   const state = base64Url(randomBytes(32));
+-  const { server, waitForCode } = await startCallbackServer(state);
+   const callbackUrl = redirectUri();
+   const authParams = new URLSearchParams({
+     client_id: clientId(),
+@@ -2571,12 +2615,25 @@
+   });
+   const flow = {
+     status: "pending",
++    manual,
+     authUrl: `${AUTH_URL}?${authParams.toString()}`,
+     startedAt: Date.now(),
+     error: "",
++    // [local-patch] 无论哪种模式都把 PKCE 材料留在 flow 上，粘贴回调时才能换 token。
++    verifier,
++    state,
++    callbackUrl,
++    expiresAt: Date.now() + (manual ? OAUTH_MANUAL_TTL_MS : OAUTH_CALLBACK_TIMEOUT_MS),
+   };
+   webLoginFlow = flow;
+ 
++  if (manual) {
++    return describeLoginFlow(flow);
++  }
++
++  const { server, waitForCode } = await startCallbackServer(state);
++  flow.closeServer = () => server.close();
++
+   void (async () => {
+     try {
+       const { code, state: returnedState } = await waitForCode();
+@@ -2588,19 +2645,64 @@
+       flow.completedAt = Date.now();
+       cachedQuota = undefined;
+     } catch (error) {
+-      flow.status = "error";
+-      flow.error = safeError(error);
+-      flow.completedAt = Date.now();
++      // [local-patch] 粘贴路径可能已经先一步把流程做完，别用超时错误盖掉成功状态。
++      if (flow.status === "pending") {
++        flow.status = "error";
++        flow.error = safeError(error);
++        flow.completedAt = Date.now();
++      }
+     } finally {
+-      server.close();
++      try {
++        server.close();
++      } catch {
++        // best effort
++      }
+     }
+   })();
+ 
+-  return {
+-    status: flow.status,
+-    authUrl: flow.authUrl,
+-    startedAt: flow.startedAt,
+-  };
++  return describeLoginFlow(flow);
++}
++
++// [local-patch] 远程登录收尾：浏览器在本机以外时，Google 会跳 http://localhost:51121/...
++// 那里是用户自己的电脑，回调必然打不通。用户把那条 URL 粘回来，这里用留在 flow 上的
++// PKCE verifier 完成 code -> token 交换，效果与自动回调完全一致。
++export async function completeWebLogin(store, input) {
++  const flow = webLoginFlow;
++  if (!flow || flow.status !== "pending") {
++    throw new Error("没有进行中的登录流程，请先点击「登录」或「生成登录链接」");
++  }
++  if (!flow.verifier || !flow.state || !flow.callbackUrl) {
++    throw new Error("当前登录流程不支持粘贴回调，请重新发起一次登录");
++  }
++  if (flow.expiresAt && Date.now() > flow.expiresAt) {
++    flow.status = "error";
++    flow.error = "登录流程已过期，请重新发起登录";
++    flow.completedAt = Date.now();
++    try {
++      flow.closeServer?.();
++    } catch {
++      // best effort
++    }
++    throw new Error(flow.error);
++  }
++
++  const { code, state } = parseCallbackInput(input);
++  if (state && state !== flow.state) {
++    throw new Error("state 与当前登录流程不匹配，请从地址栏复制完整回调链接");
++  }
++
++  const credentials = await exchangeOAuthCode(code, flow.verifier, flow.callbackUrl);
++  await store.write(credentials);
++  flow.status = "complete";
++  flow.email = credentialEmail(credentials);
++  flow.completedAt = Date.now();
++  cachedQuota = undefined;
++  try {
++    flow.closeServer?.();
++  } catch {
++    // best effort
++  }
++  return { status: flow.status, email: flow.email };
+ }
+ 
+ export function getWebLoginStatus() {
+@@ -2611,6 +2713,8 @@
+     completedAt: webLoginFlow.completedAt,
+     email: webLoginFlow.email,
+     error: webLoginFlow.error,
++    manual: webLoginFlow.manual === true,
++    expiresAt: webLoginFlow.expiresAt,
+   };
+ }
+ 
+@@ -3241,7 +3345,17 @@
+               }
+               if (path === "login") {
+                 if (request.method !== "POST") return sendMethodNotAllowed(response);
+-                const value = await beginWebLogin(store);
++                const body = await readRequestJson(request);
++                const value = await beginWebLogin(store, { manual: body.manual === true });
++                return sendJson(response, 200, { ok: true, value });
++              }
++              // [local-patch] 粘贴回调链接完成登录（浏览器不在服务器本机时用）。
++              if (path === "complete") {
++                if (request.method !== "POST") return sendMethodNotAllowed(response);
++                const body = await readRequestJson(request);
++                const raw = body.callbackUrl ?? body.url ?? body.code;
++                const value = await completeWebLogin(store, raw);
++                emitLlmAdaptersUpdated(ctx);
+                 return sendJson(response, 200, { ok: true, value });
+               }
+               if (path === "quota") {
+diff -ruN a/package.json b/package.json
+--- a/package.json	1985-10-26 16:15:00.000000000 +0800
++++ b/package.json	2026-12-12 13:43:34.000000000 +0800
+@@ -1,88 +1,89 @@
+-{
+-  "name": "dsh-antigravity",
+-  "version": "0.0.9",
+-  "description": "Google Antigravity / Cloud Code Assist model provider for DeepSeek Harness",
+-  "type": "module",
+-  "main": "lib/index.js",
+-  "exports": {
+-    ".": "./lib/index.js",
+-    "./client": "./lib/client.js",
+-    "./cordis.patch.yml": "./cordis.patch.yml",
+-    "./package.json": "./package.json"
+-  },
+-  "dsh": {
+-    "bundle": {
+-      "patch": "./cordis.patch.yml"
+-    },
+-    "client": {
+-      "inject": [
+-        "@deepseek-ai/dsh-client-ui-renderer",
+-        "@deepseek-ai/dsh-client-ui-settings",
+-        "@deepseek-ai/dsh-client-locale"
+-      ],
+-      "platform": "web"
+-    },
+-    "compatibility": {
+-      "dsh": ">=0.1.5-rc.1 <0.3.0",
+-      "dshReleases": {
+-        "0.1.5-rc.1": "compatible",
+-        "0.2.0-rc.1": "compatible"
+-      }
+-    }
+-  },
+-  "files": [
+-    "lib",
+-    "bin",
+-    "cordis.patch.yml",
+-    "README.md",
+-    "README.zh.md",
+-    "LICENSE",
+-    "assets"
+-  ],
+-  "bin": {
+-    "antigravity-login": "bin/antigravity-login.mjs"
+-  },
+-  "scripts": {
+-    "check": "node --check lib/index.js && node --check lib/client.js && node --check bin/antigravity-login.mjs",
+-    "test": "node --test test/*.test.mjs",
+-    "pack:dist": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && npm pack --pack-destination dist"
+-  },
+-  "engines": {
+-    "node": ">=20"
+-  },
+-  "keywords": [
+-    "deepseek-harness",
+-    "dsh",
+-    "dsh-plugin",
+-    "antigravity",
+-    "google",
+-    "cloud-code-assist",
+-    "oauth",
+-    "llm",
+-    "adapter"
+-  ],
+-  "license": "MIT",
+-  "repository": {
+-    "type": "git",
+-    "url": "git+https://github.com/LiZhenNet/dsh-antigravity.git"
+-  },
+-  "homepage": "https://github.com/LiZhenNet/dsh-antigravity#readme",
+-  "bugs": {
+-    "url": "https://github.com/LiZhenNet/dsh-antigravity/issues"
+-  },
+-  "dependencies": {
+-    "undici": "^7.0.0"
+-  },
+-  "peerDependencies": {
+-    "@deepseek-ai/dsh-home-paths": "^0.1.5-rc.1",
+-    "@deepseek-ai/dsh-host-webserver": "^0.1.5-rc.1",
+-    "@deepseek-ai/dsh-llm": "^0.1.5-rc.1",
+-    "@deepseek-ai/dsh-timeout": "^0.1.5-rc.1"
+-  },
+-  "devDependencies": {
+-    "@deepseek-ai/dsh-home-paths": "^0.1.5-rc.1",
+-    "@deepseek-ai/dsh-host-webserver": "^0.1.5-rc.1",
+-    "@deepseek-ai/dsh-llm": "^0.1.5-rc.1",
+-    "@deepseek-ai/dsh-timeout": "^0.1.5-rc.1"
+-  }
+-}
++{
++  "name": "dsh-antigravity",
++  "version": "0.0.9-local.1",
++  "description": "Google Antigravity / Cloud Code Assist model provider for DeepSeek Harness (local patch: remote paste-callback sign-in)",
++  "type": "module",
++  "main": "lib/index.js",
++  "exports": {
++    ".": "./lib/index.js",
++    "./client": "./lib/client.js",
++    "./cordis.patch.yml": "./cordis.patch.yml",
++    "./package.json": "./package.json"
++  },
++  "dsh": {
++    "bundle": {
++      "patch": "./cordis.patch.yml"
++    },
++    "client": {
++      "inject": [
++        "@deepseek-ai/dsh-client-ui-renderer",
++        "@deepseek-ai/dsh-client-ui-settings",
++        "@deepseek-ai/dsh-client-locale"
++      ],
++      "platform": "web"
++    },
++    "compatibility": {
++      "dsh": ">=0.1.5-rc.1 <0.3.0",
++      "dshReleases": {
++        "0.1.5-rc.1": "compatible",
++        "0.2.0-rc.1": "compatible",
++        "0.2.2-rc.1": "compatible"
++      }
++    }
++  },
++  "files": [
++    "lib",
++    "bin",
++    "cordis.patch.yml",
++    "README.md",
++    "README.zh.md",
++    "LICENSE",
++    "assets"
++  ],
++  "bin": {
++    "antigravity-login": "bin/antigravity-login.mjs"
++  },
++  "scripts": {
++    "check": "node --check lib/index.js && node --check lib/client.js && node --check bin/antigravity-login.mjs",
++    "test": "node --test test/*.test.mjs",
++    "pack:dist": "node -e \"require('node:fs').mkdirSync('dist', { recursive: true })\" && npm pack --pack-destination dist"
++  },
++  "engines": {
++    "node": ">=20"
++  },
++  "keywords": [
++    "deepseek-harness",
++    "dsh",
++    "dsh-plugin",
++    "antigravity",
++    "google",
++    "cloud-code-assist",
++    "oauth",
++    "llm",
++    "adapter"
++  ],
++  "license": "MIT",
++  "repository": {
++    "type": "git",
++    "url": "git+https://github.com/LiZhenNet/dsh-antigravity.git"
++  },
++  "homepage": "https://github.com/LiZhenNet/dsh-antigravity#readme",
++  "bugs": {
++    "url": "https://github.com/LiZhenNet/dsh-antigravity/issues"
++  },
++  "dependencies": {
++    "undici": "^7.0.0"
++  },
++  "peerDependencies": {
++    "@deepseek-ai/dsh-home-paths": ">=0.1.5-rc.1 <0.3.0",
++    "@deepseek-ai/dsh-host-webserver": ">=0.1.5-rc.1 <0.3.0",
++    "@deepseek-ai/dsh-llm": ">=0.1.5-rc.1 <0.3.0",
++    "@deepseek-ai/dsh-timeout": ">=0.1.5-rc.1 <0.3.0"
++  },
++  "devDependencies": {
++    "@deepseek-ai/dsh-home-paths": ">=0.1.5-rc.1 <0.3.0",
++    "@deepseek-ai/dsh-host-webserver": ">=0.1.5-rc.1 <0.3.0",
++    "@deepseek-ai/dsh-llm": ">=0.1.5-rc.1 <0.3.0",
++    "@deepseek-ai/dsh-timeout": ">=0.1.5-rc.1 <0.3.0"
++  }
++}
